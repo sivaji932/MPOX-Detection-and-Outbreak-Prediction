@@ -1,28 +1,28 @@
-import io
 import base64
+import io
+from contextlib import asynccontextmanager
 from pathlib import Path
-from functools import lru_cache
-import os
 
 import joblib
 import numpy as np
+import onnxruntime as ort
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, ImageOps, UnidentifiedImageError
-from flask import Flask, render_template, request, redirect, url_for, flash
+from pydantic import BaseModel
 
 # ---------------------------------------------------------------------------
-# App setup
+# Paths & constants
 # ---------------------------------------------------------------------------
 BASE_DIR = Path(__file__).resolve().parent
+MODELS_DIR = (
+    BASE_DIR.parent / "models"
+    if (BASE_DIR.parent / "models").exists()
+    else BASE_DIR / "models"
+)
 
-app = Flask(__name__)
-app.secret_key = "mpox-detection-skey"
+MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
 
-# Optional: prevent huge uploads from exhausting memory.
-app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024  # 5 MB
-
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
 COUNTRIES = [
     "Africa",
     "Andorra",
@@ -162,7 +162,6 @@ COUNTRIES = [
     "Zimbabwe",
 ]
 
-
 CLASS_NAMES = ["Chickenpox", "Cowpox", "HFMD", "Healthy", "Measles", "Monkeypox"]
 DEFAULT_CONFIDENCE_THRESHOLD = 0.80
 COUNTRY_LOOKUP = {country.casefold(): country for country in COUNTRIES}
@@ -176,24 +175,18 @@ def normalize_country_name(country_name: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Model loading  (cached so models are loaded only once per process)
+# Model loading (loaded once at startup via FastAPI lifespan)
 # ---------------------------------------------------------------------------
-@lru_cache(maxsize=1)
-def load_artifacts():
-    models_dir = BASE_DIR / "models"
-
-    onnx_dir = models_dir / "onnx"
+def load_artifacts() -> dict:
+    onnx_dir = MODELS_DIR / "onnx"
     image_onnx_path = onnx_dir / "hybrid_model.onnx"
     lstm_onnx_path = onnx_dir / "mpox_lstm_model.onnx"
 
     if not (image_onnx_path.exists() and lstm_onnx_path.exists()):
         raise RuntimeError(
             "ONNX models not found. Expected: "
-            f"{image_onnx_path} and {lstm_onnx_path}. "
-            "Run tools/convert_models_to_onnx.py to generate them."
+            f"{image_onnx_path} and {lstm_onnx_path}."
         )
-
-    import onnxruntime as ort
 
     image_sess = ort.InferenceSession(
         str(image_onnx_path), providers=["CPUExecutionProvider"]
@@ -202,7 +195,7 @@ def load_artifacts():
         str(lstm_onnx_path), providers=["CPUExecutionProvider"]
     )
 
-    predictive_dir = models_dir / "predictive_models"
+    predictive_dir = MODELS_DIR / "predictive_models"
     thresholds = joblib.load(str(predictive_dir / "mpox_thresholds.pkl"))
     country_windows = joblib.load(str(predictive_dir / "country_windows.pkl"))
 
@@ -215,6 +208,32 @@ def load_artifacts():
     }
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.artifacts = load_artifacts()
+    yield
+
+
+app = FastAPI(
+    title="Integrated Mpox System API",
+    description="Disease Detection (EfficientNet ONNX) & Outbreak Risk Prediction (LSTM ONNX)",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
 # ---------------------------------------------------------------------------
 # Helper / prediction functions
 # ---------------------------------------------------------------------------
@@ -222,33 +241,14 @@ def preprocess_pil_image(img: Image.Image) -> np.ndarray:
     img = img.convert("RGB").resize((224, 224))
     img_array = np.asarray(img, dtype=np.float32)
     img_array = np.expand_dims(img_array, axis=0)
-    # In TF 2.18, tf.keras.applications.efficientnet.preprocess_input is a no-op
-    # (models include preprocessing internally). Keep pixels in [0,255].
     return img_array.astype(np.float32, copy=False)
 
 
-def open_and_validate_uploaded_image(file_storage) -> Image.Image:
-    """Open an uploaded/captured file as an image.
-
-    Accepts any image format Pillow can decode. Raises ValueError for non-images.
-    """
-    img_bytes = file_storage.read()
-    if not img_bytes:
-        raise ValueError("Empty upload")
-
-    try:
-        img = Image.open(io.BytesIO(img_bytes))
-        img = ImageOps.exif_transpose(img)
-    except UnidentifiedImageError as exc:
-        raise ValueError("Not an image") from exc
-
-    return img
-
-
 def open_and_validate_image_bytes(img_bytes: bytes) -> Image.Image:
-    """Open raw bytes as an image and validate it decodes."""
     if not img_bytes:
         raise ValueError("Empty upload")
+    if len(img_bytes) > MAX_IMAGE_BYTES:
+        raise ValueError("Image exceeds 5 MB limit")
 
     try:
         img = Image.open(io.BytesIO(img_bytes))
@@ -291,7 +291,7 @@ def predict_outbreak(
     country_windows,
     low_threshold: float,
     high_threshold: float,
-):
+) -> dict:
     if country_name not in country_windows:
         return {"error": "Country data not available."}
 
@@ -315,7 +315,7 @@ def full_system_prediction(
     country_windows,
     low_threshold: float,
     high_threshold: float,
-):
+) -> dict:
     disease_result = predict_disease(
         img, threshold=confidence_threshold, image_model=image_model
     )
@@ -326,9 +326,7 @@ def full_system_prediction(
     predicted_disease = disease_result["disease"]
     confidence = f"{(float(disease_result['confidence']) * 100):.2f}%"
 
-    country_available = country_name in country_windows
-
-    if not country_available:
+    if country_name not in country_windows:
         return {
             "Disease Prediction": predicted_disease,
             "Confidence": confidence,
@@ -360,76 +358,102 @@ def full_system_prediction(
 
 
 # ---------------------------------------------------------------------------
-# Flask routes
+# Request / response schemas
 # ---------------------------------------------------------------------------
-@app.route("/", methods=["GET"])
-def index():
-    selected_country = normalize_country_name(request.args.get("country", ""))
-
-    return render_template(
-        "index.html",
-        countries=COUNTRIES,
-        selected_country=selected_country,
-    )
+class OutbreakRequest(BaseModel):
+    country: str
 
 
-@app.route("/predict", methods=["POST"])
-def predict():
-    # ---- image ----
-    file = request.files.get("capture_image") or request.files.get("image")
-    if file is None or (file.filename == "" and not getattr(file, "content_length", None)):
-        flash("Upload or capture an image first.", "warning")
-        return redirect(url_for("index"))
+# ---------------------------------------------------------------------------
+# FastAPI routes
+# ---------------------------------------------------------------------------
+@app.get("/health")
+def health(request: Request):
+    artifacts = getattr(request.app.state, "artifacts", None)
+    return {"status": "ok", "models_loaded": artifacts is not None}
 
-    # ---- form values ----
-    raw_country = request.form.get("country", "")
-    country = normalize_country_name(raw_country) or COUNTRIES[0]
 
-    # ---- read + validate image (bytes) ----
-    img_bytes = file.read()
+@app.get("/countries")
+def get_countries():
+    return {"countries": COUNTRIES}
+
+
+@app.post("/predict")
+async def predict(
+    request: Request,
+    image: UploadFile = File(...),
+    country: str = Form(""),
+):
+    img_bytes = await image.read()
     try:
-        open_and_validate_image_bytes(img_bytes)
-    except Exception:
-        flash("Could not read the uploaded file as an image. Please try a valid image.", "danger")
-        return redirect(url_for("index"))
+        img = open_and_validate_image_bytes(img_bytes)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not read the uploaded file as an image. Please try a valid image.",
+        ) from exc
 
-    # Celery default serializer is JSON; send image bytes as base64.
+    normalized_country = normalize_country_name(country) or COUNTRIES[0]
+    artifacts = request.app.state.artifacts
+
+    result = full_system_prediction(
+        img,
+        normalized_country,
+        confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD,
+        image_model=artifacts["image_model"],
+        lstm_model=artifacts["lstm_model"],
+        country_windows=artifacts["country_windows"],
+        low_threshold=artifacts["low_threshold"],
+        high_threshold=artifacts["high_threshold"],
+    )
+
     img_b64 = base64.b64encode(img_bytes).decode("utf-8")
+    return {
+        "result": result,
+        "country": normalized_country,
+        "img_b64": img_b64,
+    }
 
-    from celery_worker import predict_task
 
-    task = predict_task.delay(img_b64, country)
-    return render_template("loading.html", task_id=task.id)
+@app.post("/predict/disease")
+async def predict_disease_endpoint(
+    request: Request,
+    image: UploadFile = File(...),
+):
+    img_bytes = await image.read()
+    try:
+        img = open_and_validate_image_bytes(img_bytes)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not read the uploaded file as an image. Please try a valid image.",
+        ) from exc
 
-
-@app.route("/result/<task_id>")
-def get_result(task_id):
-    from celery_worker import celery
-
-    result = celery.AsyncResult(task_id)
-
-    if not result.ready():
-        return render_template("loading.html", task_id=task_id)
-
-    if result.failed():
-        return render_template(
-            "result.html",
-            result={"error": "Prediction failed. Please try again."},
-            country="",
-            img_b64="",
-        )
-
-    payload = result.result or {}
-    return render_template(
-        "result.html",
-        result=payload.get("result", {}),
-        country=payload.get("country", ""),
-        img_b64=payload.get("img_b64", ""),
+    artifacts = request.app.state.artifacts
+    return predict_disease(
+        img,
+        threshold=DEFAULT_CONFIDENCE_THRESHOLD,
+        image_model=artifacts["image_model"],
     )
 
 
-# ---------------------------------------------------------------------------
-# Entry-point
-# ---------------------------------------------------------------------------
-if __name__ == "__main__":
-    app.run(debug=True, host = "0.0.0.0", port=5000)
+@app.post("/predict/outbreak")
+def predict_outbreak_endpoint(request: Request, payload: OutbreakRequest):
+    normalized_country = normalize_country_name(payload.country)
+    artifacts = request.app.state.artifacts
+
+    result = predict_outbreak(
+        normalized_country,
+        lstm_model=artifacts["lstm_model"],
+        country_windows=artifacts["country_windows"],
+        low_threshold=artifacts["low_threshold"],
+        high_threshold=artifacts["high_threshold"],
+    )
+    if "error" in result:
+        raise HTTPException(status_code=404, detail=result["error"])
+
+    return {
+        "country": normalized_country,
+        "predicted_rolling_avg_scaled": result["Predicted Rolling Avg (Scaled)"],
+        "risk_level": result["Risk Level"],
+    }
