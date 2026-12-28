@@ -86,12 +86,15 @@ export default function App() {
   const [fileHintStatus, setFileHintStatus] = useState('error');
   const [isCompressing, setIsCompressing] = useState(false);
   const [flashMessage, setFlashMessage] = useState(null);
+  const [backendWaking, setBackendWaking] = useState(false);
+  const [backendCountdown, setBackendCountdown] = useState(45);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [predictionData, setPredictionData] = useState(null);
 
   // Camera state
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraHint, setCameraHint] = useState('');
+  const [cameraHintStatus, setCameraHintStatus] = useState('error');
   const fileInputRef = useRef(null);
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -107,7 +110,7 @@ export default function App() {
     localStorage.setItem('theme', theme);
   }, [theme]);
 
-  // Fetch countries from FastAPI backend
+  // Fetch countries & verify backend is active
   useEffect(() => {
     let cancelled = false;
     fetch(`${API_BASE_URL}/countries`)
@@ -118,14 +121,13 @@ export default function App() {
       .then((data) => {
         if (!cancelled && Array.isArray(data.countries)) {
           setCountries(data.countries);
+          setBackendWaking(false);
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setFlashMessage({
-            category: 'warning',
-            text: 'Could not reach backend API at http://localhost:8000. Make sure FastAPI is running.',
-          });
+          setBackendCountdown(45);
+          setBackendWaking(true);
         }
       });
 
@@ -134,12 +136,35 @@ export default function App() {
     };
   }, []);
 
+  // Countdown & auto-refresh when Render backend is waking up
+  useEffect(() => {
+    if (!backendWaking) return;
+
+    const timer = setInterval(() => {
+      setBackendCountdown((prev) => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          window.location.reload();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [backendWaking]);
+
   // Stop camera on unmount
   useEffect(() => {
     return () => {
       stopCamera();
     };
   }, []);
+
+  // Scroll to top when switching between form and prediction results
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [predictionData]);
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
@@ -218,6 +243,8 @@ export default function App() {
   };
 
   const handleFileChange = async (event) => {
+    setCameraHint('');
+    setCameraHintStatus('error');
     const file = event.target.files?.[0];
     const ok = await validateAndSetFile(file, '');
     if (!ok && event.target) {
@@ -226,6 +253,8 @@ export default function App() {
   };
 
   const handleSelectSample = async (sampleId) => {
+    setCameraHint('');
+    setCameraHintStatus('error');
     if (!sampleId) {
       setSelectedSampleId('');
       setSelectedFile(null);
@@ -257,6 +286,7 @@ export default function App() {
 
   const startCamera = async () => {
     setCameraHint('');
+    setCameraHintStatus('error');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setCameraHint('Camera is not supported in this browser. Use Upload instead.');
       return;
@@ -296,10 +326,12 @@ export default function App() {
 
   const takePhoto = async () => {
     setCameraHint('');
+    setCameraHintStatus('error');
     const video = videoRef.current;
     const canvas = canvasRef.current;
 
     if (!cameraStreamRef.current || !video || !video.videoWidth || !video.videoHeight) {
+      setCameraHintStatus('error');
       setCameraHint('Camera is not running. Click Open camera first.');
       return;
     }
@@ -311,6 +343,7 @@ export default function App() {
 
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
     if (!blob) {
+      setCameraHintStatus('error');
       setCameraHint('Could not capture photo. Try again.');
       return;
     }
@@ -319,7 +352,11 @@ export default function App() {
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
-    await validateAndSetFile(capturedFile, '');
+    const ok = await validateAndSetFile(capturedFile, '');
+    if (ok) {
+      setCameraHintStatus('success');
+      setCameraHint('Photo captured');
+    }
   };
 
   const handleSubmit = async (event) => {
@@ -358,10 +395,8 @@ export default function App() {
       const data = await response.json();
       setPredictionData(data);
     } catch {
-      setFlashMessage({
-        category: 'danger',
-        text: 'Prediction failed. Please ensure the FastAPI backend is running on http://localhost:8000.',
-      });
+      setBackendCountdown(45);
+      setBackendWaking(true);
     } finally {
       setIsSubmitting(false);
     }
@@ -374,6 +409,8 @@ export default function App() {
     setPreviewUrl('');
     setFileHint('');
     setFileHintStatus('error');
+    setCameraHint('');
+    setCameraHintStatus('error');
     setIsCompressing(false);
     setFlashMessage(null);
     if (fileInputRef.current) {
@@ -486,7 +523,16 @@ export default function App() {
         </div>
       )}
 
-      {/* ── Flash messages ── */}
+      {/* ── Backend waking / Flash messages ── */}
+      {backendWaking && (
+        <div className="flash-container">
+          <div className="flash flash--warning" role="status">
+            Please wait while the Render backend is initializing. The page will auto-refresh in{' '}
+            <strong>{backendCountdown}s</strong>, or you can refresh manually.
+          </div>
+        </div>
+      )}
+
       {flashMessage && (
         <div className="flash-container">
           <div className={`flash flash--${flashMessage.category}`}>{flashMessage.text}</div>
@@ -639,7 +685,12 @@ export default function App() {
                     />
                     <canvas ref={canvasRef} id="cameraCanvas" className="hidden" />
                     {cameraHint && (
-                      <p id="cameraHint" className="file-hint">
+                      <p
+                        id="cameraHint"
+                        className={`file-hint${
+                          cameraHintStatus === 'success' ? ' file-hint--success' : ''
+                        }`}
+                      >
                         {cameraHint}
                       </p>
                     )}
