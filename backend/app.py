@@ -1,5 +1,6 @@
 import base64
 import io
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -21,7 +22,25 @@ MODELS_DIR = (
     else BASE_DIR / "models"
 )
 
-MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
+MAX_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MB
+ALLOWED_IMAGE_EXTENSIONS = {
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".webp",
+    ".gif",
+    ".bmp",
+    ".tif",
+    ".tiff",
+    ".heic",
+    ".heif",
+    ".avif",
+    ".jfif",
+    ".pjpeg",
+    ".pjp",
+    ".dib",
+    ".ico",
+}
 
 COUNTRIES = [
     "Africa",
@@ -218,7 +237,16 @@ app = FastAPI(
     title="Integrated Mpox System API",
     description="Disease Detection (EfficientNet ONNX) & Outbreak Risk Prediction (LSTM ONNX)",
     lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
+
+_extra_origins = [
+    origin.strip()
+    for origin in os.environ.get("CORS_ORIGINS", "").split(",")
+    if origin.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
@@ -227,6 +255,7 @@ app.add_middleware(
         "http://127.0.0.1:5173",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
+        *_extra_origins,
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -242,6 +271,14 @@ def preprocess_pil_image(img: Image.Image) -> np.ndarray:
     img_array = np.asarray(img, dtype=np.float32)
     img_array = np.expand_dims(img_array, axis=0)
     return img_array.astype(np.float32, copy=False)
+
+
+def validate_upload_extension(filename: str | None) -> None:
+    if not filename:
+        return
+    ext = Path(filename).suffix.lower()
+    if ext not in ALLOWED_IMAGE_EXTENSIONS:
+        raise ValueError("Unsupported file extension")
 
 
 def open_and_validate_image_bytes(img_bytes: bytes) -> Image.Image:
@@ -386,6 +423,7 @@ async def predict(
 ):
     img_bytes = await image.read()
     try:
+        validate_upload_extension(image.filename)
         img = open_and_validate_image_bytes(img_bytes)
     except ValueError as exc:
         raise HTTPException(
@@ -422,6 +460,7 @@ async def predict_disease_endpoint(
 ):
     img_bytes = await image.read()
     try:
+        validate_upload_extension(image.filename)
         img = open_and_validate_image_bytes(img_bytes)
     except ValueError as exc:
         raise HTTPException(

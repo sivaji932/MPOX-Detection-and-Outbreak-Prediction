@@ -1,13 +1,49 @@
 import { useEffect, useRef, useState } from 'react';
+import { compressImageIfNeeded, formatFileSizeMB } from './utils/compressImage.js';
 
-const API_BASE_URL = 'http://localhost:8000';
+const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_COMPRESSED_BYTES = 1024 * 1024; // 1 MB
+const ALLOWED_IMAGE_EXTENSIONS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.gif',
+  '.bmp',
+  '.tif',
+  '.tiff',
+  '.heic',
+  '.heif',
+  '.avif',
+  '.jfif',
+  '.pjpeg',
+  '.pjp',
+  '.dib',
+  '.ico',
+]);
+
+function hasAllowedImageExtension(filename = '') {
+  const dotIndex = filename.lastIndexOf('.');
+  if (dotIndex === -1) return false;
+  return ALLOWED_IMAGE_EXTENSIONS.has(filename.slice(dotIndex).toLowerCase());
+}
+
+const SAMPLE_IMAGES = [
+  { id: 'monkeypox', label: 'Monkeypox', src: '/samples/mpox.jpg', filename: 'mpox.jpg' },
+  { id: 'chickenpox', label: 'Chickenpox', src: '/samples/chickenPox.jpg', filename: 'chickenPox.jpg' },
+  { id: 'cowpox', label: 'Cowpox', src: '/samples/Cowpox.jpg', filename: 'Cowpox.jpg' },
+  { id: 'hfmd', label: 'HFMD', src: '/samples/HFMD.jpg', filename: 'HFMD.jpg' },
+  { id: 'measles', label: 'Measles', src: '/samples/measles.jpg', filename: 'measles.jpg' },
+  { id: 'healthy', label: 'Healthy', src: '/samples/healthy-skin.png', filename: 'healthy-skin.png' },
+];
 
 function getInitialTheme() {
   const saved = localStorage.getItem('theme');
   if (saved === 'dark' || saved === 'light') {
     return saved;
   }
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  return 'light';
 }
 
 function getRowModifier(key, value) {
@@ -39,11 +75,16 @@ function getStatusEmoji(key, value) {
 
 export default function App() {
   const [theme, setTheme] = useState(getInitialTheme);
+  const [showDemoModal, setShowDemoModal] = useState(true);
+  const [showBanner, setShowBanner] = useState(true);
   const [countries, setCountries] = useState([]);
   const [selectedCountry, setSelectedCountry] = useState('');
   const [selectedFile, setSelectedFile] = useState(null);
+  const [selectedSampleId, setSelectedSampleId] = useState('');
   const [previewUrl, setPreviewUrl] = useState('');
   const [fileHint, setFileHint] = useState('');
+  const [fileHintStatus, setFileHintStatus] = useState('error');
+  const [isCompressing, setIsCompressing] = useState(false);
   const [flashMessage, setFlashMessage] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [predictionData, setPredictionData] = useState(null);
@@ -104,34 +145,113 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  const validateAndSetFile = (file) => {
+  const validateAndSetFile = async (file, sampleId = '') => {
     if (!file) {
       setSelectedFile(null);
+      setSelectedSampleId('');
       setPreviewUrl('');
+      setFileHintStatus('error');
       setFileHint('Upload or capture an image first.');
       return false;
     }
-    if (file.type && !file.type.startsWith('image/')) {
+    if (!hasAllowedImageExtension(file.name) || (file.type && !file.type.startsWith('image/'))) {
       setSelectedFile(null);
+      setSelectedSampleId('');
       setPreviewUrl('');
+      setFileHintStatus('error');
       setFileHint('Please select a valid image file.');
       return false;
     }
 
-    setFileHint('');
-    setSelectedFile(file);
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setSelectedFile(null);
+      setSelectedSampleId('');
+      setPreviewUrl('');
+      setFileHintStatus('error');
+      setFileHint('File is too large. Maximum allowed size is 8 MB.');
+      return false;
+    }
+
+    let finalFile = file;
+
+    if (file.size > MAX_COMPRESSED_BYTES) {
+      setIsCompressing(true);
+      setSelectedFile(null);
+      setPreviewUrl('');
+      setFileHintStatus('info');
+      setFileHint(`Compressing image (${formatFileSizeMB(file.size)} → under 1 MB)…`);
+
+      try {
+        const result = await compressImageIfNeeded(file, MAX_COMPRESSED_BYTES);
+        finalFile = result.file;
+        setFileHintStatus('success');
+        setFileHint(
+          `Image compressed from ${formatFileSizeMB(result.originalSize)} to ${formatFileSizeMB(
+            result.finalSize
+          )}.`
+        );
+      } catch (err) {
+        setSelectedFile(null);
+        setSelectedSampleId('');
+        setPreviewUrl('');
+        setFileHintStatus('error');
+        setFileHint(
+          err?.message || 'Image compression failed. Please choose a smaller image (under 1 MB).'
+        );
+        return false;
+      } finally {
+        setIsCompressing(false);
+      }
+    } else {
+      setFileHint('');
+      setFileHintStatus('error');
+    }
+
+    setSelectedFile(finalFile);
+    setSelectedSampleId(sampleId);
     const reader = new FileReader();
     reader.onload = (e) => {
       setPreviewUrl(e.target?.result || '');
     };
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(finalFile);
     return true;
   };
 
-  const handleFileChange = (event) => {
+  const handleFileChange = async (event) => {
     const file = event.target.files?.[0];
-    if (!validateAndSetFile(file)) {
+    const ok = await validateAndSetFile(file, '');
+    if (!ok && event.target) {
       event.target.value = '';
+    }
+  };
+
+  const handleSelectSample = async (sampleId) => {
+    if (!sampleId) {
+      setSelectedSampleId('');
+      setSelectedFile(null);
+      setPreviewUrl('');
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      return;
+    }
+
+    const sample = SAMPLE_IMAGES.find((item) => item.id === sampleId);
+    if (!sample) return;
+
+    try {
+      const res = await fetch(sample.src);
+      if (!res.ok) throw new Error('Failed to load sample image');
+      const blob = await res.blob();
+      const file = new File([blob], sample.filename, {
+        type: blob.type || 'image/jpeg',
+      });
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      validateAndSetFile(file, sample.id);
+    } catch {
+      setFileHint('Could not load the selected sample image.');
     }
   };
 
@@ -199,7 +319,7 @@ export default function App() {
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
-    validateAndSetFile(capturedFile);
+    await validateAndSetFile(capturedFile, '');
   };
 
   const handleSubmit = async (event) => {
@@ -250,8 +370,11 @@ export default function App() {
   const handleReset = () => {
     setPredictionData(null);
     setSelectedFile(null);
+    setSelectedSampleId('');
     setPreviewUrl('');
     setFileHint('');
+    setFileHintStatus('error');
+    setIsCompressing(false);
     setFlashMessage(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -260,6 +383,57 @@ export default function App() {
 
   return (
     <div className="page-wrapper">
+      {/* ── Demo Welcome Pop-up ── */}
+      {showDemoModal && !predictionData && (
+        <div
+          className="demo-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="demoModalTitle"
+        >
+          <div className="demo-modal">
+            <button
+              type="button"
+              className="demo-modal-close"
+              aria-label="Close demo notice"
+              onClick={() => setShowDemoModal(false)}
+            >
+              <i className="ri-close-line" aria-hidden="true" />
+            </button>
+            <h2 id="demoModalTitle" className="demo-modal-title">
+              Welcome — Project Demo Notice
+            </h2>
+            <p className="demo-modal-subtitle">
+              This is an academic portfolio demo for Mpox skin lesion classification and regional
+              outbreak risk estimation.
+            </p>
+            <ul className="demo-modal-list">
+              <li>
+                <strong>Disease Classification:</strong> Uses an EfficientNet ONNX model to
+                classify 6 skin classes (Monkeypox, Chickenpox, Cowpox, HFMD, Measles, Healthy).
+              </li>
+              <li>
+                <strong>Outbreak Risk Estimation:</strong> Uses an LSTM ONNX model to estimate
+                regional risk when Monkeypox is detected.
+              </li>
+              <li>
+                <strong>Render Hosting Note:</strong> When deployed on Render&apos;s free tier, the
+                first request may have a slight cold-start delay — please wait a moment.
+              </li>
+            </ul>
+            <div className="demo-modal-actions">
+              <button
+                type="button"
+                className="btn-predict"
+                onClick={() => setShowDemoModal(false)}
+              >
+                Got it
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── Header ── */}
       <header className="site-header">
         <div className="header-inner">
@@ -288,6 +462,29 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {/* ── Closable Demo Banner ── */}
+      {showBanner && (
+        <div className="demo-banner-wrap">
+          <div className="demo-banner" role="alert">
+            <div className="demo-banner-text">
+              <i className="ri-information-line demo-banner-icon" aria-hidden="true" />
+              <span>
+                <strong>Demo Notice:</strong> The model may make incorrect decisions sometimes —
+                please consider this a demonstration only, not medical advice.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="demo-banner-close"
+              aria-label="Dismiss notice"
+              onClick={() => setShowBanner(false)}
+            >
+              <i className="ri-close-line" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ── Flash messages ── */}
       {flashMessage && (
@@ -336,10 +533,61 @@ export default function App() {
                     />
                   </div>
                   {fileHint && (
-                    <p id="fileHint" className="file-hint">
+                    <p
+                      id="fileHint"
+                      className={`file-hint${fileHintStatus === 'info'
+                        ? ' file-hint--info'
+                        : fileHintStatus === 'success'
+                          ? ' file-hint--success'
+                          : ''
+                        }`}
+                    >
                       {fileHint}
                     </p>
                   )}
+                </div>
+
+                {/* Sample class images (before camera box) */}
+                <div className="form-group">
+                  <div className="sample-header-row">
+                    <label className="form-label" htmlFor="sampleSelect">
+                      <i className="ri-gallery-line label-icon" aria-hidden="true" /> Sample Class
+                      Images (optional)
+                    </label>
+                    <select
+                      id="sampleSelect"
+                      className="form-input sample-select"
+                      value={selectedSampleId}
+                      onChange={(e) => handleSelectSample(e.target.value)}
+                    >
+                      <option value="">Select a sample image…</option>
+                      {SAMPLE_IMAGES.map((sample) => (
+                        <option key={sample.id} value={sample.id}>
+                          {sample.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="sample-grid">
+                    {SAMPLE_IMAGES.map((sample) => (
+                      <button
+                        key={sample.id}
+                        type="button"
+                        className={`sample-card${selectedSampleId === sample.id ? ' sample-card--active' : ''
+                          }`}
+                        onClick={() => handleSelectSample(sample.id)}
+                      >
+                        <img
+                          src={sample.src}
+                          alt={sample.label}
+                          className="sample-thumb"
+                          loading="lazy"
+                        />
+                        <span className="sample-name">{sample.label}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {/* Camera capture */}
@@ -426,9 +674,11 @@ export default function App() {
               <button
                 type="submit"
                 className="btn-predict"
-                disabled={!selectedFile || isSubmitting}
+                disabled={!selectedFile || isCompressing || isSubmitting}
               >
-                <span>{isSubmitting ? 'Predicting…' : 'Predict'}</span>
+                <span>
+                  {isCompressing ? 'Compressing…' : isSubmitting ? 'Predicting…' : 'Predict'}
+                </span>
               </button>
             </form>
           </div>
@@ -438,6 +688,10 @@ export default function App() {
             <div className="result-badge result-badge--warning">
               ⚠️ {predictionData.result.error}
             </div>
+            <p className="result-disclaimer">
+              <strong>Disclaimer:</strong> Model results may be inaccurate and are provided for
+              demonstration purposes only — not as medical advice.
+            </p>
             <button type="button" onClick={handleReset} className="btn-back">
               ← Predict Again
             </button>
@@ -473,17 +727,21 @@ export default function App() {
                     <span className={`result-value ${getValueModifier(key, value)}`.trim()}>
                       {getStatusEmoji(key, value)}
                       {value}
+                      {key === 'Regional Risk Level' && (
+                        <span className="result-date-note">As of Feb 2025</span>
+                      )}
                     </span>
                   </div>
                 ))}
               </div>
 
-              <button
-                type="button"
-                onClick={handleReset}
-                className="btn-predict"
-                style={{ marginTop: '24px', textDecoration: 'none' }}
-              >
+              <p className="result-disclaimer">
+                <strong>Disclaimer:</strong> These results may be inaccurate and are intended for
+                demonstration purposes only. Please consult a qualified healthcare professional for
+                medical diagnosis.
+              </p>
+
+              <button type="button" onClick={handleReset} className="btn-predict">
                 ← Predict Again
               </button>
             </div>

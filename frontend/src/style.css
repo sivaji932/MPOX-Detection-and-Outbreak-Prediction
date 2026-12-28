@@ -571,3 +571,241 @@ body {
   font-size: 0.8rem;
   color: var(--clr-text-muted);
 }
+
+/* ================================================================
+   Demo Banner (below header)
+   ================================================================ */
+.demo-banner-wrap {
+  max-width: 960px;
+  width: 100%;
+  margin: 16px auto 0;
+  padding: 0 20px;
+}
+
+.demo-banner {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 38px 12px 16px;
+  border-radius: var(--radius-md);
+  background: var(--clr-warning-bg);
+  border: 1px solid var(--clr-warning);
+  color: var(--clr-text);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.demo-banner-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.demo-banner-icon {
+  color: var(--clr-warning);
+  font-size: 1.1rem;
+  line-height: 1.4;
+  flex-shrink: 0;
+}
+
+.demo-banner-close {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  background: transparent;
+  border: none;
+  color: var(--clr-text-muted);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  transition: color var(--transition), background var(--transition);
+}
+
+.demo-banner-close:hover {
+  color: var(--clr-text);
+  background: rgba(0, 0, 0, 0.05);
+}
+
+/* ================================================================
+   Sample Images Selector
+   ================================================================ */
+.sample-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sample-select {
+  max-width: 240px;
+  padding: 7px 12px;
+  font-size: 0.88rem;
+}
+
+.sample-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 10px;
+}
+
+@media (max-width: 720px) {
+  .sample-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.sample-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  background: var(--clr-surface);
+  border: 1px solid var(--clr-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--clr-text);
+  transition: border-color var(--transition), box-shadow var(--transition), transform var(--transition);
+}
+
+.sample-card:hover {
+  border-color: var(--clr-border-hover);
+  transform: translateY(-1px);
+}
+
+.sample-card--active {
+  border-color: var(--clr-accent);
+  box-shadow: 0 0 0 2px rgba(236, 114, 17, 0.2);
+}
+
+.sample-thumb {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--clr-border);
+}
+
+.sample-name {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--clr-text);
+  text-align: center;
+  line-height: 1.2;
+}
+
+/* ================================================================
+   Demo Welcome Modal
+   ================================================================ */
+.demo-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 17, 21, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 1000;
+}
+
+.demo-modal {
+  position: relative;
+  background: var(--clr-surface);
+  border: 1px solid var(--clr-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  max-width: 520px;
+  width: 100%;
+  padding: 28px;
+}
+
+.demo-modal-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  background: transparent;
+  border: 1px solid var(--clr-border);
+  border-radius: var(--radius-md);
+  color: var(--clr-text-muted);
+  font-size: 1.1rem;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.demo-modal-close:hover {
+  color: var(--clr-text);
+  border-color: var(--clr-border-hover);
+  background: var(--clr-surface-alt);
+}
+
+.demo-modal-title {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--clr-text);
+  margin-bottom: 10px;
+  padding-right: 36px;
+}
+
+.demo-modal-subtitle {
+  font-size: 0.9rem;
+  color: var(--clr-text-muted);
+  margin-bottom: 14px;
+}
+
+.demo-modal-list {
+  margin: 0 0 22px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: var(--clr-text);
+}
+
+.demo-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ================================================================
+   Result Disclaimer & Date Note
+   ================================================================ */
+.result-disclaimer {
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  background: var(--clr-warning-bg);
+  border: 1px solid var(--clr-warning);
+  color: var(--clr-text);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  margin-bottom: 20px;
+}
+
+.result-date-note {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--clr-text-muted);
+  margin-top: 2px;
+}
+
+/* ================================================================
+   Image Compression Status Hints
+   ================================================================ */
+.file-hint--info {
+  color: var(--clr-accent);
+}
+
+.file-hint--success {
+  color: var(--clr-success);
+}
