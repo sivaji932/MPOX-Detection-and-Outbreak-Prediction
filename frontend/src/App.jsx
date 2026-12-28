@@ -85,6 +85,7 @@ export default function App() {
   const [fileHint, setFileHint] = useState('');
   const [fileHintStatus, setFileHintStatus] = useState('error');
   const [isCompressing, setIsCompressing] = useState(false);
+  const [actionCountdown, setActionCountdown] = useState(15);
   const [flashMessage, setFlashMessage] = useState(null);
   const [backendWaking, setBackendWaking] = useState(false);
   const [backendCountdown, setBackendCountdown] = useState(45);
@@ -153,6 +154,27 @@ export default function App() {
 
     return () => clearInterval(timer);
   }, [backendWaking]);
+
+  // Visual 15s countdown for Compressing / Predicting states (does not block completion)
+  useEffect(() => {
+    if (!isCompressing && !isSubmitting) {
+      setActionCountdown(15);
+      return;
+    }
+
+    setActionCountdown(15);
+    const timer = setInterval(() => {
+      setActionCountdown((prev) => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [isCompressing, isSubmitting]);
 
   // Stop camera on unmount
   useEffect(() => {
@@ -687,9 +709,8 @@ export default function App() {
                     {cameraHint && (
                       <p
                         id="cameraHint"
-                        className={`file-hint${
-                          cameraHintStatus === 'success' ? ' file-hint--success' : ''
-                        }`}
+                        className={`file-hint${cameraHintStatus === 'success' ? ' file-hint--success' : ''
+                          }`}
                       >
                         {cameraHint}
                       </p>
@@ -728,7 +749,11 @@ export default function App() {
                 disabled={!selectedFile || isCompressing || isSubmitting}
               >
                 <span>
-                  {isCompressing ? 'Compressing…' : isSubmitting ? 'Predicting…' : 'Predict'}
+                  {isCompressing
+                    ? `Compressing...${actionCountdown > 0 ? ` ${actionCountdown}s` : ''}`
+                    : isSubmitting
+                    ? `Predicting...${actionCountdown > 0 ? ` ${actionCountdown}s` : ''}`
+                    : 'Predict'}
                 </span>
               </button>
             </form>
