@@ -826,7 +826,7 @@ export default function App() {
       </main>
 
       <footer className="site-footer">
-        <p>MPOX Classification &amp; Predictive Modeling &copy; 2026</p>
+        <p>MPOX Classification &amp; Predictive Modeling &copy; 2027</p>
       </footer>
     </div>
   );
